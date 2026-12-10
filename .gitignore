@@ -1,3 +1,10 @@
+# release artifacts
+dist/
+*.zip
+*.zip.sha256
+*.zip.sha1
+*.zip.md5
+
 .vscode
 out
 build
