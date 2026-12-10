@@ -46,8 +46,119 @@
 
 #include "task_runner.h"
 #include "plugin.h"
+#include "menus.h"
+#include "menus/placeholder.h"
+#include "menus/tabbar.h"
+#include "menus/theme_inspector.h"
+
+#define ROSALINA_SECTION_COUNT 5
 
 bool isN3DS;
+
+typedef struct { const char *label; Menu *menu; } RosalinaTab;
+
+static Menu homeSectionMenu = { .title = "HOME" };
+static Menu gameSectionMenu = { .title = "GAME" };
+static Menu systemSectionMenu = { .title = "SYSTEM" };
+static Menu displaySectionMenu = { .title = "DISPLAY" };
+static Menu miscSectionMenu = { .title = "MISC" };
+static Menu amiiboPlaceholderMenu;
+
+static RosalinaTab rosalinaTabs[ROSALINA_SECTION_COUNT] = {
+    { "HOME", &homeSectionMenu },
+    { "GAME", &gameSectionMenu },
+    { "SYS", &systemSectionMenu },
+    { "DISP", &displaySectionMenu },
+    { "MISC", &miscSectionMenu },
+};
+static s32 activeTab = 0;
+static u32 gamePluginLoaderItemIndex;
+static u32 gameHbTitleItemIndex;
+
+static u32 RosalinaSection_AppendItem(Menu *menu, const MenuItem *item)
+{
+    u32 index = menuCountItems(menu);
+    if (index < 24)
+        menu->items[index] = *item;
+    return index;
+}
+
+static void RosalinaTabs_UpdateDynamicItems(void)
+{
+    gameSectionMenu.items[gamePluginLoaderItemIndex] = rosalinaMenu.items[3];
+    gameSectionMenu.items[gameHbTitleItemIndex] = miscellaneousMenu.items[0];
+}
+
+void RosalinaTabs_Init(void)
+{
+    RosalinaSection_AppendItem(&homeSectionMenu, &rosalinaMenu.items[0]);  // Take screenshot
+    RosalinaSection_AppendItem(&homeSectionMenu, &rosalinaMenu.items[9]);  // Save settings
+    RosalinaSection_AppendItem(&homeSectionMenu, &rosalinaMenu.items[11]); // Power off / reboot
+    RosalinaSection_AppendItem(&homeSectionMenu, &rosalinaMenu.items[10]); // Return To HOME Menu
+    RosalinaSection_AppendItem(&homeSectionMenu, &rosalinaMenu.items[13]); // Credits
+    RosalinaSection_AppendItem(&homeSectionMenu, &rosalinaMenu.items[12]); // System info
+    RosalinaSection_AppendItem(&homeSectionMenu, &rosalinaMenu.items[14]); // Debug info
+    RosalinaSection_AppendItem(&homeSectionMenu, &miscellaneousMenu.items[1]); // Change the menu combo
+
+    RosalinaSection_AppendItem(&gameSectionMenu, &rosalinaMenu.items[2]); // Cheats...
+    RosalinaSection_AppendItem(&gameSectionMenu, &rosalinaMenu.items[5]); // Process list
+    RosalinaSection_AppendItem(&gameSectionMenu, &rosalinaMenu.items[6]); // Debugger options...
+    gamePluginLoaderItemIndex = RosalinaSection_AppendItem(&gameSectionMenu, &rosalinaMenu.items[3]);
+    RosalinaSection_AppendItem(&gameSectionMenu, &rosalinaMenu.items[4]); // New 3DS menu...
+    gameHbTitleItemIndex = RosalinaSection_AppendItem(&gameSectionMenu, &miscellaneousMenu.items[0]);
+
+    RosalinaSection_AppendItem(&systemSectionMenu, &rosalinaMenu.items[7]); // System configuration...
+    RosalinaSection_AppendItem(&systemSectionMenu, &miscellaneousMenu.items[3]); // Update time and date via NTP
+    RosalinaSection_AppendItem(&systemSectionMenu, &miscellaneousMenu.items[4]); // Nullify user time offset
+    RosalinaSection_AppendItem(&systemSectionMenu, &miscellaneousMenu.items[5]); // Dump DSP firmware
+
+    RosalinaSection_AppendItem(&displaySectionMenu, &rosalinaMenu.items[1]); // Screen filters...
+    RosalinaSection_AppendItem(&displaySectionMenu, &sysconfigMenu.items[7]); // Change screen brightness
+
+    RosalinaSection_AppendItem(&miscSectionMenu, &rosalinaMenu.items[8]); // Miscellaneous options...
+    MenuItem detectThemeItem = { .title = "Detect & Apply Theme", .action_type = METHOD, .method = &RosalinaThemeInspector_DetectAndApply };
+    RosalinaSection_AppendItem(&miscSectionMenu, &detectThemeItem);
+    RosalinaPlaceholder_Build(&amiiboPlaceholderMenu, "Amiibo");
+    MenuItem amiiboPlaceholderItem = { .title = "Amiibo...", .action_type = MENU, .menu = &amiiboPlaceholderMenu };
+    RosalinaSection_AppendItem(&miscSectionMenu, &amiiboPlaceholderItem);
+}
+
+Menu *RosalinaTabs_GetActiveMenu(void)
+{
+    if (activeTab < 0)
+        activeTab = 0;
+    else if (activeTab >= ROSALINA_SECTION_COUNT)
+        activeTab = ROSALINA_SECTION_COUNT - 1;
+    if (activeTab == 1)
+        RosalinaTabs_UpdateDynamicItems();
+    return rosalinaTabs[activeTab].menu;
+}
+
+bool RosalinaTabs_IsTabMenu(const Menu *menu)
+{
+    for (s32 i = 0; i < ROSALINA_SECTION_COUNT; i++)
+        if (menu == rosalinaTabs[i].menu)
+        {
+            if (i == 1)
+                RosalinaTabs_UpdateDynamicItems();
+            return true;
+        }
+    return false;
+}
+
+s32 RosalinaTabs_GetActiveIndex(void)
+{
+    if (activeTab < 0)
+        activeTab = 0;
+    else if (activeTab >= ROSALINA_SECTION_COUNT)
+        activeTab = ROSALINA_SECTION_COUNT - 1;
+    return activeTab;
+}
+
+void RosalinaTabs_Move(s32 direction)
+{
+    activeTab = (activeTab + direction + ROSALINA_SECTION_COUNT) % ROSALINA_SECTION_COUNT;
+}
 
 Result __sync_init(void);
 Result __sync_fini(void);
@@ -267,6 +378,7 @@ int main(void)
     LumaConfig_LoadMcuConfig();
     ScreenFiltersMenu_LoadConfig();
     MiscellaneousMenu_UpdateTemperatureUnitEntry();
+    RosalinaTabs_Init();
 
     MyThread *menuThread = menuCreateThread();
     MyThread *taskRunnerThread = taskRunnerCreateThread();

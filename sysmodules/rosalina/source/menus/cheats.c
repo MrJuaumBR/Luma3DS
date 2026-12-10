@@ -34,6 +34,7 @@
 #include "fmt.h"
 #include "ifile.h"
 #include "pmdbgext.h"
+#include "theme_inspector.h"
 
 #define MAKE_QWORD(hi,low) \
     ((u64) ((((u64)(hi)) << 32) | (low)))
@@ -2036,16 +2037,12 @@ void RosalinaMenu_Cheats(void)
         }
     }
 
-    Draw_Lock();
-    Draw_ClearFramebuffer();
-    Draw_FlushFramebuffer();
-    Draw_Unlock();
-
     if (titleId == 0 || cheatCount == 0)
     {
         do
         {
             Draw_Lock();
+            Draw_ClearFramebuffer();
             Draw_DrawString(10, 10, COLOR_TITLE, "Cheats");
             if (titleId == 0)
             {
@@ -2062,16 +2059,13 @@ void RosalinaMenu_Cheats(void)
     }
     else
     {
-        s32 selected = 0, page = 0, pagePrev = 0;
+        s32 selected = 0, page = 0;
 
         Result r = 0;
         do
         {
             Draw_Lock();
-            if (page != pagePrev || R_FAILED(r))
-            {
-                Draw_ClearFramebuffer();
-            }
+            Draw_ClearFramebuffer();
             if (R_SUCCEEDED(r))
             {
                 Draw_DrawFormattedString(10, 10, COLOR_TITLE, "Cheat list");
@@ -2084,7 +2078,11 @@ void RosalinaMenu_Cheats(void)
                     const char * keyAct = (cheats[j]->hasKeyCode ? "*" : " ");
                     sprintf(buf, "%s%s%s", checkbox, keyAct, cheats[j]->name);
 
-                    Draw_DrawString(30, 30 + i * SPACING_Y, cheats[j]->valid ? COLOR_WHITE : COLOR_RED, buf);
+                    u32 rowY = 30 + i * SPACING_Y;
+                    u32 textColor = cheats[j]->valid ? COLOR_WHITE : COLOR_RED;
+                    u32 checkboxColor = cheats[j]->active ? rosalinaMenuAccentColor : textColor;
+                    Draw_DrawString(30, rowY, checkboxColor, checkbox);
+                    Draw_DrawString(30 + 4 * SPACING_X, rowY, textColor, buf + 4);
                     Draw_DrawCharacter(10, 30 + i * SPACING_Y, COLOR_TITLE, j == selected ? '>' : ' ');
                 }
             }
@@ -2137,7 +2135,6 @@ void RosalinaMenu_Cheats(void)
                 selected = cheatCount - 1;
             else if (selected >= cheatCount) selected = 0;
 
-            pagePrev = page;
             page = selected / CHEATS_PER_MENU_PAGE;
         } while (!menuShouldExit);
     }

@@ -45,6 +45,7 @@ typedef enum MenuItemAction {
     MENU_END = 0,
     METHOD = 1,
     MENU = 2,
+    MENU_DISABLED = 3,
 } MenuItemAction;
 
 typedef struct MenuItem {

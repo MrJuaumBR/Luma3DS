@@ -35,10 +35,13 @@
 #include "luma_config.h"
 #include "menus/n3ds.h"
 #include "menus/cheats.h"
+#include "menus/tabbar.h"
 #include "minisoc.h"
 #include "plugin.h"
 #include "menus/screen_filters.h"
 #include "shell.h"
+
+#define ROSALINA_SECTION_COUNT 5
 
 //#define ROSALINA_MENU_SELF_SCREENSHOT 1 // uncomment this to enable the feature
 
@@ -327,6 +330,50 @@ static inline bool menuItemIsHidden(const MenuItem *item)
     return item->visibility != NULL && !item->visibility();
 }
 
+static inline bool menuItemIsSelectable(const MenuItem *item)
+{
+    return item->action_type != MENU_DISABLED && !menuItemIsHidden(item);
+}
+
+static u32 menuFindSelectable(const Menu *menu, u32 preferred)
+{
+    u32 numItems = menuCountItems(menu);
+    if (numItems == 0)
+        return 0;
+
+    if (preferred < numItems && menuItemIsSelectable(&menu->items[preferred]))
+        return preferred;
+
+    for (u32 i = 0; i < numItems; i++)
+    {
+        u32 candidate = (preferred + i) % numItems;
+        if (menuItemIsSelectable(&menu->items[candidate]))
+            return candidate;
+    }
+
+    // No enabled/visible rows. This sentinel is also how disabled-only tabs
+    // remain drawable without creating an invalid selection.
+    return numItems;
+}
+
+static u32 menuAdvanceSelectable(const Menu *menu, u32 selected, s32 direction)
+{
+    u32 numItems = menuCountItems(menu);
+    if (numItems == 0)
+        return 0;
+
+    if (selected >= numItems)
+        return numItems;
+
+    for (u32 i = 0; i < numItems; i++)
+    {
+        selected = menuAdvanceCursor(selected, numItems, direction);
+        if (menuItemIsSelectable(&menu->items[selected]))
+            return selected;
+    }
+    return numItems;
+}
+
 bool menuCheckN3ds(void)
 {
     return isN3DS;
@@ -460,7 +507,13 @@ static void menuDraw(Menu *menu, u32 selected)
     else
         sprintf(versionString, "v%lu.%lu.%lu", GET_VERSION_MAJOR(version), GET_VERSION_MINOR(version), GET_VERSION_REVISION(version));
 
-    Draw_DrawString(10, 10, COLOR_TITLE, menu->title);
+    bool hasTabBar = RosalinaTabs_IsTabMenu(menu);
+    u32 verticalOffset = hasTabBar ? ROSALINA_TAB_BAR_HEIGHT + 2 : 0;
+    u32 rowSpacing = hasTabBar ? 10 : SPACING_Y;
+    if (hasTabBar)
+        RosalinaMenu_DrawTabBar();
+
+    Draw_DrawString(10, 10 + verticalOffset, COLOR_TITLE, menu->title);
     u32 numItems = menuCountItems(menu);
     u32 dispY = 0;
 
@@ -469,9 +522,11 @@ static void menuDraw(Menu *menu, u32 selected)
         if (menuItemIsHidden(&menu->items[i]))
             continue;
 
-        Draw_DrawString(30, 30 + dispY, COLOR_WHITE, menu->items[i].title);
-        Draw_DrawCharacter(10, 30 + dispY, COLOR_TITLE, i == selected ? '>' : ' ');
-        dispY += SPACING_Y;
+        u32 rowY = 30 + verticalOffset + dispY;
+        u32 itemColor = menu->items[i].action_type == MENU_DISABLED ? RGB565(0x11, 0x22, 0x11) : COLOR_WHITE;
+        Draw_DrawString(30, rowY, itemColor, menu->items[i].title);
+        Draw_DrawCharacter(10, rowY, COLOR_TITLE, i == selected && menuItemIsSelectable(&menu->items[i]) ? '>' : ' ');
+        dispY += rowSpacing;
     }
 
     char topRightStr[CALENDAR_TIME_STR_SIZE] = { 0 };
@@ -490,7 +545,7 @@ static void menuDraw(Menu *menu, u32 selected)
 
     // Also clears what was previously displayed, if it was longer
     Draw_DrawFormattedString(
-        SCREEN_BOT_WIDTH - 10 - SPACING_X * (CALENDAR_TIME_STR_SIZE - 1), 10, COLOR_WHITE,
+        SCREEN_BOT_WIDTH - 10 - SPACING_X * (CALENDAR_TIME_STR_SIZE - 1), 10 + verticalOffset, COLOR_WHITE,
         "%*s", (int)(CALENDAR_TIME_STR_SIZE - 1), topRightStr
     );
 
@@ -523,30 +578,35 @@ static void menuDraw(Menu *menu, u32 selected)
         Draw_DrawFormattedString(10, SCREEN_BOT_HEIGHT - 20, COLOR_TITLE, "Luma3DS %s", versionString);
     else
         Draw_DrawFormattedString(10, SCREEN_BOT_HEIGHT - 20, COLOR_TITLE, "Luma3DS %s-%08lx", versionString, commitHash);
+}
 
+static void menuDrawFrame(Menu *menu, u32 selected)
+{
+    Draw_Lock();
+    Draw_ClearFramebuffer();
+    menuDraw(menu, selected);
     Draw_FlushFramebuffer();
+    Draw_Unlock();
 }
 
 void menuShow(Menu *root)
 {
-    u32 selectedItem = 0;
-    Menu *currentMenu = root;
+    bool tabbedRoot = root == &rosalinaMenu;
+    Menu *currentMenu = tabbedRoot ? RosalinaTabs_GetActiveMenu() : root;
+    u32 selectedItem = menuFindSelectable(currentMenu, 0);
+    u32 selectedTabItems[ROSALINA_SECTION_COUNT] = { 0 };
     u32 nbPreviousMenus = 0;
     Menu *previousMenus[0x80];
     u32 previousSelectedItems[0x80];
 
     u32 numItems = menuCountItems(currentMenu);
-    if (menuItemIsHidden(&currentMenu->items[selectedItem]))
-        selectedItem = menuAdvanceCursor(selectedItem, numItems, 1);
+    if (tabbedRoot)
+        selectedTabItems[RosalinaTabs_GetActiveIndex()] = selectedItem;
 
     menuCloseRequested = false;
 
-    Draw_Lock();
-    Draw_ClearFramebuffer();
-    Draw_FlushFramebuffer();
     hidSetRepeatParameters(0, 0);
-    menuDraw(currentMenu, selectedItem);
-    Draw_Unlock();
+    menuDrawFrame(currentMenu, selectedItem);
 
     bool menuComboReleased = false;
 
@@ -563,13 +623,8 @@ void menuShow(Menu *root)
             Draw_Unlock();
         }
 
-        if(pressed & KEY_A)
+        if((pressed & KEY_A) && selectedItem < numItems && menuItemIsSelectable(&currentMenu->items[selectedItem]))
         {
-            Draw_Lock();
-            Draw_ClearFramebuffer();
-            Draw_FlushFramebuffer();
-            Draw_Unlock();
-
             switch(currentMenu->items[selectedItem].action_type)
             {
                 case METHOD:
@@ -580,7 +635,9 @@ void menuShow(Menu *root)
                     previousSelectedItems[nbPreviousMenus] = selectedItem;
                     previousMenus[nbPreviousMenus++] = currentMenu;
                     currentMenu = currentMenu->items[selectedItem].menu;
-                    selectedItem = 0;
+                    selectedItem = menuFindSelectable(currentMenu, 0);
+                    break;
+                case MENU_DISABLED:
                     break;
                 default:
                     __builtin_trap(); // oops
@@ -589,20 +646,10 @@ void menuShow(Menu *root)
 
             if (menuCloseRequested)
                 break;
-
-            Draw_Lock();
-            Draw_ClearFramebuffer();
-            Draw_FlushFramebuffer();
-            Draw_Unlock();
         }
         else if(pressed & KEY_B)
         {
             while (nbPreviousMenus == 0 && (scanHeldKeys() & KEY_B)); // wait a bit before exiting rosalina
-
-            Draw_Lock();
-            Draw_ClearFramebuffer();
-            Draw_FlushFramebuffer();
-            Draw_Unlock();
 
             if(nbPreviousMenus > 0)
             {
@@ -612,17 +659,23 @@ void menuShow(Menu *root)
             else
                 break;
         }
+        else if(tabbedRoot && RosalinaTabs_IsTabMenu(currentMenu) && (pressed & (KEY_L | KEY_R)))
+        {
+            s32 oldTab = RosalinaTabs_GetActiveIndex();
+            selectedTabItems[oldTab] = selectedItem;
+            RosalinaTabs_Move((pressed & KEY_R) ? 1 : -1);
+            currentMenu = RosalinaTabs_GetActiveMenu();
+            s32 newTab = RosalinaTabs_GetActiveIndex();
+            selectedItem = menuFindSelectable(currentMenu, selectedTabItems[newTab]);
+            selectedTabItems[newTab] = selectedItem;
+        }
         else if(pressed & (KEY_DOWN | KEY_UP))
         {
             s32 n = (pressed & KEY_DOWN) != 0 ? 1 : -1;
-            do {
-                selectedItem = menuAdvanceCursor(selectedItem, numItems, n);
-            } while (menuItemIsHidden(&currentMenu->items[selectedItem])); // assume at least one item is visible
+            selectedItem = menuAdvanceSelectable(currentMenu, selectedItem, n);
         }
 
-        Draw_Lock();
-        menuDraw(currentMenu, selectedItem);
-        Draw_Unlock();
+        menuDrawFrame(currentMenu, selectedItem);
     }
     while(!menuShouldExit && !menuCloseRequested);
 }

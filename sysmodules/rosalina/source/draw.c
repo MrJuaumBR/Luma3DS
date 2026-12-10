@@ -56,7 +56,7 @@ void Draw_Unlock(void)
     RecursiveLock_Unlock(&lock);
 }
 
-void Draw_DrawCharacter(u32 posX, u32 posY, u32 color, char character)
+static void drawCharacterWithBackground(u32 posX, u32 posY, u32 color, u32 backgroundColor, char character)
 {
     u16 *const fb = (u16 *)FB_BOTTOM_VRAM_ADDR;
 
@@ -69,14 +69,18 @@ void Draw_DrawCharacter(u32 posX, u32 posY, u32 color, char character)
         for(x = 6; x >= 1; x--)
         {
             u32 screenPos = (posX * SCREEN_BOT_HEIGHT * 2 + (SCREEN_BOT_HEIGHT - y - posY - 1) * 2) + (5 - x) * 2 * SCREEN_BOT_HEIGHT;
-            u32 pixelColor = ((charPos >> x) & 1) ? color : COLOR_BLACK;
+            u32 pixelColor = ((charPos >> x) & 1) ? color : backgroundColor;
             fb[screenPos / 2] = pixelColor;
         }
     }
 }
 
+void Draw_DrawCharacter(u32 posX, u32 posY, u32 color, char character)
+{
+    drawCharacterWithBackground(posX, posY, color, COLOR_BLACK, character);
+}
 
-u32 Draw_DrawString(u32 posX, u32 posY, u32 color, const char *string)
+static u32 drawStringWithBackground(u32 posX, u32 posY, u32 color, u32 backgroundColor, const char *string)
 {
     for(u32 i = 0, line_i = 0; i < strlen(string); i++)
         switch(string[i])
@@ -99,13 +103,23 @@ u32 Draw_DrawString(u32 posX, u32 posY, u32 color, const char *string)
                     if(string[i] == ' ') break; //Spaces at the start look weird
                 }
 
-                Draw_DrawCharacter(posX + line_i * SPACING_X, posY, color, string[i]);
+                drawCharacterWithBackground(posX + line_i * SPACING_X, posY, color, backgroundColor, string[i]);
 
                 line_i++;
                 break;
         }
 
     return posY;
+}
+
+u32 Draw_DrawString(u32 posX, u32 posY, u32 color, const char *string)
+{
+    return drawStringWithBackground(posX, posY, color, COLOR_BLACK, string);
+}
+
+u32 Draw_DrawStringWithBackground(u32 posX, u32 posY, u32 color, u32 backgroundColor, const char *string)
+{
+    return drawStringWithBackground(posX, posY, color, backgroundColor, string);
 }
 
 u32 Draw_DrawFormattedString(u32 posX, u32 posY, u32 color, const char *fmt, ...)

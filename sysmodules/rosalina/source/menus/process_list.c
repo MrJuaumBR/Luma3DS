@@ -36,6 +36,7 @@
 #include "ifile.h"
 #include "gdb/server.h"
 #include "minisoc.h"
+#include "theme_inspector.h"
 #include <arpa/inet.h>
 #include <sys/socket.h>
 
@@ -53,10 +54,11 @@ extern GDBServer gdbServer;
 
 bool ascii = false;
 
-static inline int ProcessListMenu_FormatInfoLine(char *out, const ProcessInfo *info)
+static inline int ProcessListMenu_FormatInfoLine(char *out, const ProcessInfo *info, u32 *markerColor)
 {
     const char *checkbox;
     GDBContext *ctx = NULL;
+    *markerColor = COLOR_WHITE;
 
     s64 tmp;
     svcGetSystemInfo(&tmp, 0x10000, 0x200);
@@ -67,6 +69,8 @@ static inline int ProcessListMenu_FormatInfoLine(char *out, const ProcessInfo *i
         GDB_LockAllContexts(&gdbServer);
         ctx = GDB_FindAllocatedContextByPid(&gdbServer, info->pid);
         checkbox = ctx != NULL ? "(x) " : "( ) ";
+        if (ctx != NULL)
+            *markerColor = rosalinaMenuAccentColor;
     }
     else
         checkbox = "";
@@ -83,11 +87,13 @@ static inline int ProcessListMenu_FormatInfoLine(char *out, const ProcessInfo *i
         {
             u8 *addr = (u8 *)&ctx->super.addr_in.sin_addr;
             checkbox = "(A) ";
+            *markerColor = rosalinaMenuAccentColor;
             sprintf(commentBuf, "Remote: %hhu.%hhu.%hhu.%hhu", addr[0], addr[1], addr[2], addr[3]);
         }
         else if ((ctx->flags & GDB_FLAG_SELECTED) && (ctx->localPort >= GDB_PORT_BASE && ctx->localPort < GDB_PORT_BASE + MAX_DEBUG))
         {
             checkbox = "(W) ";
+            *markerColor = rosalinaMenuAccentColor;
             sprintf(commentBuf, "Port: %hu             ", ctx->localPort);
         }
     }
@@ -692,7 +698,7 @@ s32 ProcessListMenu_FetchInfo(void)
 void RosalinaMenu_ProcessList(void)
 {
     s32 processAmount = ProcessListMenu_FetchInfo();
-    s32 selected = 0, page = 0, pagePrev = 0;
+    s32 selected = 0, page = 0, pagePrev = -1;  // -1 forces initial clear
     nfds_t nfdsPrev;
 
     do
@@ -701,11 +707,15 @@ void RosalinaMenu_ProcessList(void)
         memcpy(infosPrev, infos, sizeof(infos));
 
         Draw_Lock();
-        if(page != pagePrev)
+
+        if (page != pagePrev)
+        {
             Draw_ClearFramebuffer();
+        }
+
         Draw_DrawString(10, 10, COLOR_TITLE, "Process list");
 
-        if(gdbServer.super.running)
+        if (gdbServer.super.running)
         {
             char ipBuffer[17];
             u32 ip = socGethostid();
@@ -714,61 +724,68 @@ void RosalinaMenu_ProcessList(void)
             Draw_DrawString(SCREEN_BOT_WIDTH - 10 - SPACING_X * n, 10, COLOR_WHITE, ipBuffer);
         }
 
-
-        for(s32 i = 0; i < PROCESSES_PER_MENU_PAGE && page * PROCESSES_PER_MENU_PAGE + i < processAmount; i++)
+        for (s32 i = 0; i < PROCESSES_PER_MENU_PAGE && page * PROCESSES_PER_MENU_PAGE + i < processAmount; i++)
         {
             char buf[65] = {0};
-            ProcessListMenu_FormatInfoLine(buf, &infos[page * PROCESSES_PER_MENU_PAGE + i]);
-
-            Draw_DrawString(30, 30 + i * SPACING_Y, COLOR_WHITE, buf);
+            u32 markerColor;
+            ProcessListMenu_FormatInfoLine(buf, &infos[page * PROCESSES_PER_MENU_PAGE + i], &markerColor);
+            u32 rowY = 30 + i * SPACING_Y;
+            if (buf[0] == '(')
+            {
+                char marker[5] = { buf[0], buf[1], buf[2], buf[3], '\0' };
+                Draw_DrawString(30, rowY, markerColor, marker);
+                Draw_DrawString(30 + 4 * SPACING_X, rowY, COLOR_WHITE, buf + 4);
+            }
+            else
+                Draw_DrawString(30, rowY, COLOR_WHITE, buf);
             Draw_DrawCharacter(10, 30 + i * SPACING_Y, COLOR_TITLE, page * PROCESSES_PER_MENU_PAGE + i == selected ? '>' : ' ');
         }
 
         Draw_FlushFramebuffer();
         Draw_Unlock();
 
-        if(menuShouldExit)
+        if (menuShouldExit)
             break;
 
         u32 pressed;
         do
         {
             pressed = waitInputWithTimeout(50);
-            if(pressed != 0 || nfdsPrev != gdbServer.super.nfds)
+            if (pressed != 0 || nfdsPrev != gdbServer.super.nfds)
                 break;
             processAmount = ProcessListMenu_FetchInfo();
-            if(memcmp(infos, infosPrev, sizeof(infos)) != 0)
+            if (memcmp(infos, infosPrev, sizeof(infos)) != 0)
                 break;
         }
-        while(pressed == 0 && !menuShouldExit);
+        while (pressed == 0 && !menuShouldExit);
 
-        if(pressed & KEY_B)
+        if (pressed & KEY_B)
             break;
-        else if(pressed & KEY_A)
+        else if (pressed & KEY_A)
             ProcessListMenu_HandleSelected(&infos[selected]);
-        else if(pressed & KEY_DOWN)
+        else if (pressed & KEY_DOWN)
             selected++;
-        else if(pressed & KEY_UP)
+        else if (pressed & KEY_UP)
             selected--;
-        else if(pressed & KEY_LEFT)
+        else if (pressed & KEY_LEFT)
             selected -= PROCESSES_PER_MENU_PAGE;
-        else if(pressed & KEY_RIGHT)
+        else if (pressed & KEY_RIGHT)
         {
-            if(selected + PROCESSES_PER_MENU_PAGE < processAmount)
+            if (selected + PROCESSES_PER_MENU_PAGE < processAmount)
                 selected += PROCESSES_PER_MENU_PAGE;
-            else if((processAmount - 1) / PROCESSES_PER_MENU_PAGE == page)
+            else if ((processAmount - 1) / PROCESSES_PER_MENU_PAGE == page)
                 selected %= PROCESSES_PER_MENU_PAGE;
             else
                 selected = processAmount - 1;
         }
 
-        if(selected < 0)
+        if (selected < 0)
             selected = processAmount - 1;
-        else if(selected >= processAmount)
+        else if (selected >= processAmount)
             selected = 0;
 
         pagePrev = page;
         page = selected / PROCESSES_PER_MENU_PAGE;
     }
-    while(!menuShouldExit);
+    while (!menuShouldExit);
 }
