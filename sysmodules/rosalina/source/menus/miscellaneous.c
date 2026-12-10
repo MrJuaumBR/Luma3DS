@@ -38,6 +38,7 @@
 #include "pmdbgext.h"
 #include "plugin.h"
 #include "process_patches.h"
+#include "theme_inspector.h"
 
 typedef struct DspFirmSegmentHeader {
     u32 offset;
@@ -74,6 +75,8 @@ Menu miscellaneousMenu = {
         { "Nullify user time offset", METHOD, .method = &MiscellaneousMenu_NullifyUserTimeOffset },
         { "Dump DSP firmware", METHOD, .method = &MiscellaneousMenu_DumpDspFirm },
         { "Show temperature in Fahrenheit", METHOD, .method = &MiscellaneousMenu_ToggleTemperatureUnit },
+        { "Detect & Apply Theme", METHOD, .method = &RosalinaThemeInspector_DetectAndApply },
+        { "Test theme decompression", METHOD, .method = &RosalinaThemeInspector_TestDecompression },
         {},
     }
 };

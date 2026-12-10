@@ -36,6 +36,7 @@
 #include "menus/n3ds.h"
 #include "menus/cheats.h"
 #include "menus/tabbar.h"
+#include "menus/theme_inspector.h" 
 #include "minisoc.h"
 #include "plugin.h"
 #include "menus/screen_filters.h"
@@ -416,6 +417,8 @@ void menuThreadMain(void)
 
     menuReadScreenTypes();
 
+    ThemeInspector_LoadColors();
+
     while(!preTerminationRequested)
     {
         svcSleepThread(50 * 1000 * 1000LL);
@@ -584,6 +587,9 @@ static void menuDrawFrame(Menu *menu, u32 selected)
 {
     Draw_Lock();
     Draw_ClearFramebuffer();
+    
+    Draw_DrawRect(0, 0, SCREEN_BOT_WIDTH, SCREEN_BOT_HEIGHT, rosalinaMenuBgColor);
+    
     menuDraw(menu, selected);
     Draw_FlushFramebuffer();
     Draw_Unlock();
