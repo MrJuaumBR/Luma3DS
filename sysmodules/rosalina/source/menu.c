@@ -36,13 +36,14 @@
 #include "menus/n3ds.h"
 #include "menus/cheats.h"
 #include "menus/tabbar.h"
-#include "menus/theme_inspector.h" 
+#include "menus/theme_inspector.h"
 #include "minisoc.h"
 #include "plugin.h"
 #include "menus/screen_filters.h"
 #include "shell.h"
 
 #define ROSALINA_SECTION_COUNT 5
+#define ENHANCED_ROSALINA_VERSION "v0.0.1"
 
 //#define ROSALINA_MENU_SELF_SCREENSHOT 1 // uncomment this to enable the feature
 
@@ -493,6 +494,8 @@ static void menuDraw(Menu *menu, u32 selected)
     s64 out;
     u32 version, commitHash;
     bool isRelease;
+    u32 textColor = rosalinaMenuFontColor;
+    u32 textBackground = rosalinaMenuBgColor;
 
     Result mcuInfoRes = menuUpdateMcuInfo();
 
@@ -516,7 +519,7 @@ static void menuDraw(Menu *menu, u32 selected)
     if (hasTabBar)
         RosalinaMenu_DrawTabBar();
 
-    Draw_DrawString(10, 10 + verticalOffset, COLOR_TITLE, menu->title);
+    Draw_DrawStringWithBackground(10, 10 + verticalOffset, textColor, textBackground, menu->title);
     u32 numItems = menuCountItems(menu);
     u32 dispY = 0;
 
@@ -526,9 +529,10 @@ static void menuDraw(Menu *menu, u32 selected)
             continue;
 
         u32 rowY = 30 + verticalOffset + dispY;
-        u32 itemColor = menu->items[i].action_type == MENU_DISABLED ? RGB565(0x11, 0x22, 0x11) : COLOR_WHITE;
-        Draw_DrawString(30, rowY, itemColor, menu->items[i].title);
-        Draw_DrawCharacter(10, rowY, COLOR_TITLE, i == selected && menuItemIsSelectable(&menu->items[i]) ? '>' : ' ');
+        u32 itemColor = menu->items[i].action_type == MENU_DISABLED ? RGB565(0x11, 0x22, 0x11) : textColor;
+        Draw_DrawStringWithBackground(30, rowY, itemColor, textBackground, menu->items[i].title);
+        Draw_DrawCharacterWithBackground(10, rowY, textColor, textBackground,
+            i == selected && menuItemIsSelectable(&menu->items[i]) ? '>' : ' ');
         dispY += rowSpacing;
     }
 
@@ -547,8 +551,8 @@ static void menuDraw(Menu *menu, u32 selected)
     }
 
     // Also clears what was previously displayed, if it was longer
-    Draw_DrawFormattedString(
-        SCREEN_BOT_WIDTH - 10 - SPACING_X * (CALENDAR_TIME_STR_SIZE - 1), 10 + verticalOffset, COLOR_WHITE,
+    Draw_DrawFormattedStringWithBackground(
+        SCREEN_BOT_WIDTH - 10 - SPACING_X * (CALENDAR_TIME_STR_SIZE - 1), 10 + verticalOffset, textColor, textBackground,
         "%*s", (int)(CALENDAR_TIME_STR_SIZE - 1), topRightStr
     );
 
@@ -572,24 +576,26 @@ static void menuDraw(Menu *menu, u32 selected)
             voltageInt, voltageFrac,
             percentageInt, percentageFrac
         );
-        Draw_DrawString(SCREEN_BOT_WIDTH - 10 - SPACING_X * n, SCREEN_BOT_HEIGHT - 20, COLOR_WHITE, buf);
+        Draw_DrawStringWithBackground(SCREEN_BOT_WIDTH - 10 - SPACING_X * n, SCREEN_BOT_HEIGHT - 20, textColor, textBackground, buf);
     }
     else
-        Draw_DrawFormattedString(SCREEN_BOT_WIDTH - 10 - SPACING_X * 19, SCREEN_BOT_HEIGHT - 20, COLOR_WHITE, "%19s", "");
+        Draw_DrawFormattedStringWithBackground(SCREEN_BOT_WIDTH - 10 - SPACING_X * 19, SCREEN_BOT_HEIGHT - 20, textColor, textBackground, "%19s", "");
 
+    Draw_DrawStringWithBackground(10, SCREEN_BOT_HEIGHT - 33, textColor, textBackground,
+        "Enh. Rosalina " ENHANCED_ROSALINA_VERSION);
     if(isRelease)
-        Draw_DrawFormattedString(10, SCREEN_BOT_HEIGHT - 20, COLOR_TITLE, "Luma3DS %s", versionString);
+        Draw_DrawFormattedStringWithBackground(10, SCREEN_BOT_HEIGHT - 20, textColor, textBackground, "Luma3DS %s", versionString);
     else
-        Draw_DrawFormattedString(10, SCREEN_BOT_HEIGHT - 20, COLOR_TITLE, "Luma3DS %s-%08lx", versionString, commitHash);
+        Draw_DrawFormattedStringWithBackground(10, SCREEN_BOT_HEIGHT - 20, textColor, textBackground, "Luma3DS %s-%08lx", versionString, commitHash);
 }
 
 static void menuDrawFrame(Menu *menu, u32 selected)
 {
     Draw_Lock();
     Draw_ClearFramebuffer();
-    
+
     Draw_DrawRect(0, 0, SCREEN_BOT_WIDTH, SCREEN_BOT_HEIGHT, rosalinaMenuBgColor);
-    
+
     menuDraw(menu, selected);
     Draw_FlushFramebuffer();
     Draw_Unlock();

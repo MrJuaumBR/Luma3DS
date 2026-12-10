@@ -12,13 +12,17 @@
 
 #define BODY_CACHE_READ_SIZE        0x800u
 #define THEME_HEADER_DUMP_SIZE      0x100u
-#define TOP_SOLID_COLOR_OFFSET      0x14u
-#define BOTTOM_SOLID_COLOR_OFFSET   0x24u
+#define THEME_BODY_PREFIX_SIZE      0x700u
 #define THEME_DEFAULT_ACCENT        RGB565(0x1D, 0x11, 0x0C)
 #define THEME_DEFAULT_BACKGROUND    RGB565(0x00, 0x00, 0x00)
-#define THEME_DEFAULT_TAB_BACKGROUND THEME_DEFAULT_ACCENT
+#define THEME_DEFAULT_TAB_BACKGROUND RGB565(0x08, 0x10, 0x18)
 #define THEME_DEFAULT_FONT          RGB565(0x1F, 0x1F, 0x1F)
 #define FS_DIRECTORY_EXISTS         0xC82044BEu
+#define THEME_COLOR_FILE_MAGIC      0x52434D54u
+#define THEME_COLOR_FILE_VERSION    1u
+
+static u8 themeCompressedBuffer[BODY_CACHE_READ_SIZE];
+static u8 themeDecompressedBuffer[THEME_BODY_PREFIX_SIZE];
 
 u32 rosalinaMenuAccentColor = THEME_DEFAULT_ACCENT;
 u32 rosalinaMenuBgColor = THEME_DEFAULT_BACKGROUND;
@@ -31,6 +35,13 @@ typedef struct ThemeColors
     u8 bottom[4];
 } ThemeColors;
 
+typedef struct ThemeColorFile
+{
+    u32 magic;
+    u32 version;
+    u32 colors[4];
+} ThemeColorFile;
+
 typedef struct ThemeReadResult
 {
     Result archiveResult;
@@ -39,6 +50,8 @@ typedef struct ThemeReadResult
     Result readResult;
     u8 *compressed;
     u32 compressedSize;
+    u8 *decompressed;
+    u32 decompressedSize;
     u64 totalRead;
     const char *usedPath;
     u8 header[THEME_HEADER_DUMP_SIZE];
@@ -63,17 +76,54 @@ static void ThemeInspector_WaitForBack(void)
             break;
 }
 
-static u32 ThemeInspector_ReadColor(const u8 *header, u32 ptrOffset)
+static bool ThemeInspector_ReadU32(const u8 *data, u32 dataSize, u32 offset, u32 *value)
 {
-    if (ptrOffset + 4 > THEME_HEADER_DUMP_SIZE)
-        return 0;
+    if (data == NULL || value == NULL || offset > dataSize || dataSize - offset < sizeof(u32))
+        return false;
 
-    u32 ptr = *(const u32 *)(header + ptrOffset);
-    if (ptr == 0 || ptr > THEME_HEADER_DUMP_SIZE - sizeof(u32))
-        return 0;
+    *value = (u32)data[offset]
+           | ((u32)data[offset + 1] << 8)
+           | ((u32)data[offset + 2] << 16)
+           | ((u32)data[offset + 3] << 24);
+    return true;
+}
 
-    const u8 *rgb = header + ptr;
-    return RGB565(rgb[0] >> 3, rgb[1] >> 2, rgb[2] >> 3);
+static bool ThemeInspector_ReadRgb888(const u8 *data, u32 dataSize, u32 offset, u32 *color)
+{
+    if (data == NULL || color == NULL || offset > dataSize || dataSize - offset < 3)
+        return false;
+
+    *color = RGB565(data[offset] >> 3, data[offset + 1] >> 2, data[offset + 2] >> 3);
+    return true;
+}
+
+static bool ThemeInspector_ReadBlockColor(const u8 *body, u32 bodySize, u32 flagOffset,
+                                          u32 pointerOffset, u32 blockSize, u32 colorOffset,
+                                          u32 *color)
+{
+    u32 enabled;
+    u32 pointer;
+    if (!ThemeInspector_ReadU32(body, bodySize, flagOffset, &enabled) || enabled != 1
+        || !ThemeInspector_ReadU32(body, bodySize, pointerOffset, &pointer)
+        || pointer == 0 || pointer > bodySize || blockSize > bodySize - pointer
+        || colorOffset > blockSize || blockSize - colorOffset < 3)
+        return false;
+
+    return ThemeInspector_ReadRgb888(body, bodySize, pointer + colorOffset, color);
+}
+
+static u32 ThemeInspector_GetBrightness(u32 color)
+{
+    u32 red = (color >> 11) & 0x1F;
+    u32 green = ((color >> 5) & 0x3F) >> 1;
+    u32 blue = color & 0x1F;
+    return (red * 299 + green * 587 + blue * 114) / 1000;
+}
+
+static u32 ThemeInspector_GetContrastColor(u32 color)
+{
+    u32 brightness = ThemeInspector_GetBrightness(color);
+    return brightness > 15 ? RGB565(0, 0, 0) : RGB565(0x1F, 0x3F, 0x1F);
 }
 
 void ThemeInspector_LoadColors(void)
@@ -81,15 +131,17 @@ void ThemeInspector_LoadColors(void)
     IFile file = {0};
     FS_Archive archive;
     if (R_FAILED(FSUSER_OpenArchive(&archive, ARCHIVE_SDMC, fsMakePath(PATH_EMPTY, "")))) return;
-    
+
     if (R_SUCCEEDED(IFile_OpenFromArchive(&file, archive, fsMakePath(PATH_ASCII, "/luma/rosalina/theme.bin"), FS_OPEN_READ))) {
-        u32 colors[4];
+        ThemeColorFile saved;
         u64 total;
-        if (R_SUCCEEDED(IFile_Read(&file, &total, colors, sizeof(colors))) && total == sizeof(colors)) {
-            rosalinaMenuAccentColor = colors[0];
-            rosalinaMenuBgColor = colors[1];
-            rosalinaMenuFontColor = colors[2];
-            rosalinaMenuTabBgColor = colors[3];
+        if (R_SUCCEEDED(IFile_Read(&file, &total, &saved, sizeof(saved)))
+            && total == sizeof(saved) && saved.magic == THEME_COLOR_FILE_MAGIC
+            && saved.version == THEME_COLOR_FILE_VERSION) {
+            rosalinaMenuAccentColor = saved.colors[0];
+            rosalinaMenuBgColor = saved.colors[1];
+            rosalinaMenuFontColor = saved.colors[2];
+            rosalinaMenuTabBgColor = saved.colors[3];
         }
         IFile_Close(&file);
     }
@@ -102,7 +154,7 @@ void ThemeInspector_SaveColors(void)
     FS_Archive archive;
     u64 written;
     if (R_FAILED(FSUSER_OpenArchive(&archive, ARCHIVE_SDMC, fsMakePath(PATH_EMPTY, "")))) return;
-    
+
     Result res = FSUSER_CreateDirectory(archive, fsMakePath(PATH_ASCII, "/luma"), 0);
     if ((u32)res != FS_DIRECTORY_EXISTS && R_FAILED(res)) {
         FSUSER_CloseArchive(archive);
@@ -114,9 +166,13 @@ void ThemeInspector_SaveColors(void)
         return;
     }
     if (R_SUCCEEDED(IFile_OpenFromArchive(&file, archive, fsMakePath(PATH_ASCII, "/luma/rosalina/theme.bin"), FS_OPEN_CREATE | FS_OPEN_WRITE))) {
-        u32 colors[4] = { rosalinaMenuAccentColor, rosalinaMenuBgColor, rosalinaMenuFontColor, rosalinaMenuTabBgColor };
-        if (R_SUCCEEDED(IFile_Write(&file, &written, colors, sizeof(colors), 0)))
-            IFile_SetSize(&file, sizeof(colors));
+        ThemeColorFile saved = {
+            .magic = THEME_COLOR_FILE_MAGIC,
+            .version = THEME_COLOR_FILE_VERSION,
+            .colors = { rosalinaMenuAccentColor, rosalinaMenuBgColor, rosalinaMenuFontColor, rosalinaMenuTabBgColor },
+        };
+        if (R_SUCCEEDED(IFile_Write(&file, &written, &saved, sizeof(saved), 0)))
+            IFile_SetSize(&file, sizeof(saved));
         IFile_Close(&file);
     }
     FSUSER_CloseArchive(archive);
@@ -277,22 +333,101 @@ cleanup:
 static bool ThemeInspector_Decode(ThemeReadResult *result)
 {
     result->headerValid = false;
+    result->decompressed = NULL;
+    result->decompressedSize = 0;
+    rosalinaMenuAccentColor = THEME_DEFAULT_ACCENT;
+    rosalinaMenuBgColor = THEME_DEFAULT_BACKGROUND;
+    rosalinaMenuTabBgColor = THEME_DEFAULT_TAB_BACKGROUND;
+    rosalinaMenuFontColor = THEME_DEFAULT_FONT;
+
     if (result->compressed == NULL || result->compressedSize == 0)
         return false;
 
-    if (!LZ11_DecompressPrefix(result->compressed, result->compressedSize, result->header, sizeof(result->header)))
+    if (result->compressedSize < 4 || result->compressed[0] != 0x11)
         return false;
 
+    u32 outputSize = ((u32)result->compressed[1] << 16)
+                   | ((u32)result->compressed[2] << 8)
+                   | (u32)result->compressed[3];
+    u32 headerSize = 4;
+    if (outputSize == 0)
+    {
+        if (result->compressedSize < 8)
+            return false;
+        outputSize = ((u32)result->compressed[4] << 24)
+                   | ((u32)result->compressed[5] << 16)
+                   | ((u32)result->compressed[6] << 8)
+                   | (u32)result->compressed[7];
+        headerSize = 8;
+    }
+
+    if (outputSize < 0x90u)
+        return false;
+    if (outputSize > THEME_BODY_PREFIX_SIZE)
+        outputSize = THEME_BODY_PREFIX_SIZE;
+    if (result->compressedSize <= headerSize
+        || !LZ11_DecompressPrefix(result->compressed, result->compressedSize,
+                                 themeDecompressedBuffer, outputSize))
+        return false;
+
+    result->decompressed = themeDecompressedBuffer;
+    result->decompressedSize = outputSize;
+    memset(result->header, 0, sizeof(result->header));
+    memcpy(result->header, result->decompressed,
+           outputSize < sizeof(result->header) ? outputSize : sizeof(result->header));
     result->headerValid = true;
-    u32 cursor = ThemeInspector_ReadColor(result->header, 0x38); // Accent
-    u32 corner = ThemeInspector_ReadColor(result->header, 0x2C); // Tab BG
-    u32 topSolid = ThemeInspector_ReadColor(result->header, 0x14); // Background
-    u32 textColor = ThemeInspector_ReadColor(result->header, 0x1C); // Font
-    
-    rosalinaMenuAccentColor = cursor ? cursor : THEME_DEFAULT_ACCENT;
-    rosalinaMenuBgColor = topSolid ? topSolid : THEME_DEFAULT_BACKGROUND;
-    rosalinaMenuTabBgColor = corner ? corner : THEME_DEFAULT_TAB_BACKGROUND;
-    rosalinaMenuFontColor = textColor ? textColor : THEME_DEFAULT_FONT;
+
+    u32 cursorMainColor = 0;
+    u32 bottomBackground = 0;
+    u32 bottomIconBackground = 0;
+    u32 topSolidBackground = 0;
+    u32 zoomedTextColor = 0;
+    bool hasCursor = ThemeInspector_ReadBlockColor(result->decompressed, outputSize,
+        0x2C, 0x30, 0x0C, 3, &cursorMainColor);
+    u32 bottomDrawType;
+    bool hasBottomSolidBackground = ThemeInspector_ReadU32(result->decompressed, outputSize,
+        0x20, &bottomDrawType) && bottomDrawType == 1;
+    bool hasBottomBackground = hasBottomSolidBackground
+        && ThemeInspector_ReadBlockColor(result->decompressed, outputSize,
+            0x88, 0x8C, 0x09, 3, &bottomBackground);
+    bool hasBottomIconBackground = hasBottomSolidBackground
+        && ThemeInspector_ReadBlockColor(result->decompressed, outputSize,
+            0x80, 0x84, 0x0D, 3, &bottomIconBackground);
+    bool hasTopSolidBackground = false;
+    u32 topDrawType;
+    if (ThemeInspector_ReadU32(result->decompressed, outputSize, 0x0C, &topDrawType)
+        && topDrawType == 1)
+    {
+        u32 topColorPointer;
+        if (ThemeInspector_ReadU32(result->decompressed, outputSize, 0x14, &topColorPointer)
+            && topColorPointer != 0)
+            hasTopSolidBackground = ThemeInspector_ReadRgb888(result->decompressed, outputSize,
+                topColorPointer, &topSolidBackground);
+    }
+    bool hasZoomedText = ThemeInspector_ReadBlockColor(result->decompressed, outputSize,
+        0x78, 0x7C, 0x0D, 10, &zoomedTextColor);
+
+    if (hasCursor)
+        rosalinaMenuAccentColor = cursorMainColor;
+    if (hasBottomBackground)
+        rosalinaMenuBgColor = bottomBackground;
+    else if (hasTopSolidBackground)
+        rosalinaMenuBgColor = topSolidBackground;
+    if (hasBottomIconBackground)
+        rosalinaMenuTabBgColor = bottomIconBackground;
+    else if (hasTopSolidBackground)
+        rosalinaMenuTabBgColor = topSolidBackground;
+    if (hasZoomedText)
+    {
+        u32 textBrightness = ThemeInspector_GetBrightness(zoomedTextColor);
+        u32 backgroundBrightness = ThemeInspector_GetBrightness(rosalinaMenuBgColor);
+        u32 brightnessDifference = textBrightness > backgroundBrightness
+            ? textBrightness - backgroundBrightness : backgroundBrightness - textBrightness;
+        rosalinaMenuFontColor = brightnessDifference > 10
+            ? zoomedTextColor : ThemeInspector_GetContrastColor(rosalinaMenuBgColor);
+    }
+    else
+        rosalinaMenuFontColor = ThemeInspector_GetContrastColor(rosalinaMenuBgColor);
 
     // Keep the old color array for the diagnostic screen
     result->colors.top[0] = ((rosalinaMenuAccentColor >> 11) & 0x1F) << 3;
@@ -305,6 +440,8 @@ static void ThemeInspector_FreeReadResult(ThemeReadResult *result)
 {
     result->compressed = NULL;
     result->compressedSize = 0;
+    result->decompressed = NULL;
+    result->decompressedSize = 0;
     result->openResult = -1;
     result->readResult = -1;
     result->totalRead = 0;
@@ -331,10 +468,9 @@ static bool ThemeInspector_ReadFromArchive(FS_Archive archive, const char *path,
         return false;
     }
 
-    static u8 staticBuffer[0x800]; // 2KB static buffer, no malloc needed
     bytesToRead = fileSize < BODY_CACHE_READ_SIZE ? (u32)fileSize : BODY_CACHE_READ_SIZE;
     readSize = bytesToRead;
-    result->compressed = staticBuffer;
+    result->compressed = themeCompressedBuffer;
     result->compressedSize = readSize;
     if (result->compressed == NULL)
     {
@@ -351,39 +487,61 @@ static bool ThemeInspector_ReadFromArchive(FS_Archive archive, const char *path,
 
 static bool ThemeInspector_ReadBodyCache(ThemeReadResult *result)
 {
-    FS_Archive archive = 0;
-    u32 extdataPath[3] = { MEDIATYPE_SD, 0x000002cd, 0 };
-    FS_Path pathData = {
-        .type = PATH_BINARY,
-        .data = extdataPath,
-        .size = sizeof(extdataPath),
+    static const u32 extdataIds[] = { 0x000002cc, 0x000002cd, 0x000002ce, 0x000002cf };
+    static const char *candidatePaths[] = {
+        "/BodyCache.bin", "/00000004", "/00000000/00000004"
     };
-    static const char *candidatePaths[] = { "/00000004", "/00000000/00000004" };
-    bool success = false;
-
-    result->usedPath = NULL;
-    result->archiveResult = FSUSER_OpenArchive(&archive, ARCHIVE_EXTDATA, pathData);
-    if (R_FAILED(result->archiveResult))
-        return false;
-
-    for (u32 i = 0; i < 2; i++)
+    s32 preferredIndex = -1;
+    u8 region = 0xFF;
+    result->usedPath = candidatePaths[0];
+    if (R_SUCCEEDED(cfguInit()))
     {
-        if (ThemeInspector_ReadFromArchive(archive, candidatePaths[i], result) && result->compressedSize != 0)
+        if (R_SUCCEEDED(CFGU_SecureInfoGetRegion(&region)))
         {
-            result->usedPath = candidatePaths[i];
-            success = true;
-            break;
+            switch (region)
+            {
+                case 0: preferredIndex = 0; break;
+                case 1: preferredIndex = 1; break;
+                case 2: preferredIndex = 2; break;
+                case 5: preferredIndex = 3; break;
+                default: break;
+            }
         }
-
-        ThemeInspector_FreeReadResult(result);
-        result->openResult = -1;
-        result->readResult = -1;
-        result->compressedSize = 0;
-        result->totalRead = 0;
+        cfguExit();
     }
 
-    ThemeInspector_CloseArchive(archive);
-    return success;
+    for (u32 attempt = 0; attempt < sizeof(extdataIds) / sizeof(extdataIds[0]); attempt++)
+    {
+        u32 idIndex = preferredIndex < 0 ? attempt
+                      : ((u32)preferredIndex + attempt) % (sizeof(extdataIds) / sizeof(extdataIds[0]));
+        u32 extdataPath[3] = { MEDIATYPE_SD, extdataIds[idIndex], 0 };
+        FS_Path pathData = {
+            .type = PATH_BINARY,
+            .data = extdataPath,
+            .size = sizeof(extdataPath),
+        };
+        FS_Archive archive = 0;
+        result->archiveResult = FSUSER_OpenArchive(&archive, ARCHIVE_EXTDATA, pathData);
+        if (R_FAILED(result->archiveResult))
+            continue;
+
+        for (u32 pathIndex = 0; pathIndex < sizeof(candidatePaths) / sizeof(candidatePaths[0]); pathIndex++)
+        {
+            if (ThemeInspector_ReadFromArchive(archive, candidatePaths[pathIndex], result)
+                && result->compressedSize != 0)
+            {
+                result->usedPath = candidatePaths[pathIndex];
+                ThemeInspector_CloseArchive(archive);
+                return true;
+            }
+
+            ThemeInspector_FreeReadResult(result);
+        }
+
+        ThemeInspector_CloseArchive(archive);
+    }
+
+    return false;
 }
 
 static bool ThemeInspector_NameEndsWith(const char *name, const char *suffix)

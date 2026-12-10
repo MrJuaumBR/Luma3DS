@@ -90,11 +90,15 @@ void Draw_Lock(void);
 void Draw_Unlock(void);
 
 void Draw_DrawCharacter(u32 posX, u32 posY, u32 color, char character);
+void Draw_DrawCharacterWithBackground(u32 posX, u32 posY, u32 color, u32 backgroundColor, char character);
 u32 Draw_DrawString(u32 posX, u32 posY, u32 color, const char *string);
 u32 Draw_DrawStringWithBackground(u32 posX, u32 posY, u32 color, u32 backgroundColor, const char *string);
 
 __attribute__((format(printf,4,5)))
 u32 Draw_DrawFormattedString(u32 posX, u32 posY, u32 color, const char *fmt, ...);
+
+__attribute__((format(printf,5,6)))
+u32 Draw_DrawFormattedStringWithBackground(u32 posX, u32 posY, u32 color, u32 backgroundColor, const char *fmt, ...);
 
 void Draw_FillFramebuffer(u32 value);
 void Draw_ClearFramebuffer(void);

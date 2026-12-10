@@ -116,7 +116,7 @@ void RosalinaTabs_Init(void)
     RosalinaSection_AppendItem(&displaySectionMenu, &sysconfigMenu.items[7]); // Change screen brightness
 
     RosalinaSection_AppendItem(&miscSectionMenu, &rosalinaMenu.items[8]); // Miscellaneous options...
-    MenuItem detectThemeItem = { .title = "Detect & Apply Theme", .action_type = METHOD, .method = &RosalinaThemeInspector_DetectAndApply };
+    MenuItem detectThemeItem = { .title = "Apply Installed Theme Colors", .action_type = METHOD, .method = &RosalinaThemeInspector_DetectAndApply };
     RosalinaSection_AppendItem(&miscSectionMenu, &detectThemeItem);
     RosalinaPlaceholder_Build(&amiiboPlaceholderMenu, "Amiibo");
     MenuItem amiiboPlaceholderItem = { .title = "Amiibo...", .action_type = MENU, .menu = &amiiboPlaceholderMenu };

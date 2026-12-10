@@ -40,14 +40,14 @@ void RosalinaMenu_DrawTabBar(void)
     };
 
     // This will now correctly call the function from main.c
-    const s32 activeTab = RosalinaTabs_GetActiveIndex(); 
-    
+    const s32 activeTab = RosalinaTabs_GetActiveIndex();
+
     for (u32 i = 0; i < ROSALINA_SECTION_COUNT; i++)
     {
         u32 left = i * SCREEN_BOT_WIDTH / ROSALINA_SECTION_COUNT;
         u32 right = (i + 1) * SCREEN_BOT_WIDTH / ROSALINA_SECTION_COUNT;
         u32 width = right - left;
-        
+
         u32 backgroundColor = ((s32)i == activeTab) ? rosalinaMenuAccentColor : rosalinaMenuTabBgColor;
         u32 textColor = GetContrastColor(backgroundColor);
 

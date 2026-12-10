@@ -80,6 +80,11 @@ void Draw_DrawCharacter(u32 posX, u32 posY, u32 color, char character)
     drawCharacterWithBackground(posX, posY, color, COLOR_BLACK, character);
 }
 
+void Draw_DrawCharacterWithBackground(u32 posX, u32 posY, u32 color, u32 backgroundColor, char character)
+{
+    drawCharacterWithBackground(posX, posY, color, backgroundColor, character);
+}
+
 static u32 drawStringWithBackground(u32 posX, u32 posY, u32 color, u32 backgroundColor, const char *string)
 {
     for(u32 i = 0, line_i = 0; i < strlen(string); i++)
@@ -131,6 +136,17 @@ u32 Draw_DrawFormattedString(u32 posX, u32 posY, u32 color, const char *fmt, ...
     va_end(args);
 
     return Draw_DrawString(posX, posY, color, buf);
+}
+
+u32 Draw_DrawFormattedStringWithBackground(u32 posX, u32 posY, u32 color, u32 backgroundColor, const char *fmt, ...)
+{
+    char buf[DRAW_MAX_FORMATTED_STRING_SIZE + 1];
+    va_list args;
+    va_start(args, fmt);
+    vsprintf(buf, fmt, args);
+    va_end(args);
+
+    return Draw_DrawStringWithBackground(posX, posY, color, backgroundColor, buf);
 }
 
 void Draw_FillFramebuffer(u32 value)
